@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+**/dist
+.git
+.github
+data
+certs
+.env
+.env.*
+!.env.example
+config/noc.yml
+*.md
+!README.md
+.DS_Store
+*.tsbuildinfo
