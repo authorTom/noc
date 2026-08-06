@@ -1,0 +1,173 @@
+# NOC — home lab network operations centre
+#
+#   1. cp .env.example .env
+#   2. Generate a password hash:
+#        docker compose run --rm --no-deps --entrypoint node noc \
+#          server/dist/index.js hash-password 'your-password'
+#      Put the result in .env as NOC_PASSWORD_HASH.
+#   3. cp config/noc.example.yml config/noc.yml   and edit it
+#   4. docker compose up -d
+#
+# noc.yml seeds NOC's database on first run. From then on the dashboard's
+# Settings page is the place to add hosts, checks, channels and alert rules —
+# edits to the file are not picked up unless you use Settings -> Reload from
+# file. Settings -> Export writes a fresh noc.yml you can commit.
+#
+# This file talks to Docker through a socket proxy rather than mounting
+# /var/run/docker.sock into NOC directly. The raw socket is root-equivalent on
+# the host: anything that can reach it can start a privileged container and own
+# the machine. The proxy exposes only the handful of read endpoints NOC needs,
+# plus POST for the start/stop buttons. See the bottom of this file if you would
+# rather mount the socket directly.
+
+services:
+  # Allowlists the Docker API surface NOC actually uses.
+  socket-proxy:
+    image: lscr.io/linuxserver/socket-proxy:latest
+    container_name: noc-socket-proxy
+    environment:
+      # Read endpoints NOC needs.
+      - CONTAINERS=1 # list, inspect and stats
+      - INFO=1 # daemon info for the Hosts page
+      - VERSION=1 # engine and API version
+      - EVENTS=1 # live container lifecycle stream
+      - PING=1
+      # POST enables the start/stop/restart buttons. Be aware of what it
+      # actually grants: POST + CONTAINERS also permits container *create* and
+      # *delete* through the proxy, which is enough to escalate to root on the
+      # host. The proxy still blocks images, volumes, networks and exec, so it
+      # is a real reduction over the raw socket — but it is not a sandbox.
+      # For monitoring-only, set POST=0 here and NOC_READ_ONLY=true below.
+      - POST=1
+      # Everything else stays denied.
+      - IMAGES=0
+      - NETWORKS=0
+      - VOLUMES=0
+      - EXEC=0
+      - SERVICES=0
+      - TASKS=0
+      - SECRETS=0
+      - CONFIGS=0
+      - SWARM=0
+      - NODES=0
+      - PLUGINS=0
+      - SYSTEM=0
+      - AUTH=0
+      - BUILD=0
+      - COMMIT=0
+      - DISTRIBUTION=0
+      - SESSION=0
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    networks:
+      - noc
+    security_opt:
+      - no-new-privileges:true
+
+  noc:
+    image: ghcr.io/authorTom/noc:latest
+    # Building locally instead of pulling:
+    # build:
+    #   context: .
+    #   args:
+    #     VERSION: dev
+    container_name: noc
+    depends_on:
+      - socket-proxy
+    ports:
+      - "8080:8080"
+    environment:
+      - TZ=${TZ:-Europe/London}
+      # --- Authentication -------------------------------------------------
+      - NOC_USERNAME=${NOC_USERNAME:-admin}
+      - NOC_PASSWORD_HASH=${NOC_PASSWORD_HASH}
+      # Keeps sessions valid across restarts. Any long random string.
+      - NOC_JWT_SECRET=${NOC_JWT_SECRET}
+      # Encrypts secrets entered in the dashboard before they hit the database.
+      # Auto-generated if unset; set it to keep the key out of the data volume.
+      - NOC_SECRET_KEY=${NOC_SECRET_KEY:-}
+      # --- Links in notifications ------------------------------------------
+      - NOC_BASE_URL=${NOC_BASE_URL:-}
+      # --- Notification channels -------------------------------------------
+      # These seed the database on first run only. Afterwards, manage channels
+      # in the dashboard under Settings -> Notifications.
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      # --- Misc -------------------------------------------------------------
+      - NOC_LOG_LEVEL=${NOC_LOG_LEVEL:-info}
+      # Set true when a reverse proxy in front terminates TLS and you want
+      # real client IPs in the login rate limiter.
+      - NOC_TRUST_PROXY=${NOC_TRUST_PROXY:-false}
+      # true hides and rejects all container controls. Pair with POST=0 above.
+      - NOC_READ_ONLY=${NOC_READ_ONLY:-false}
+    volumes:
+      - noc-data:/data
+      - ./config:/config:ro
+      # Host metrics for the machine running NOC. Read-only, and only used to
+      # read /proc, /sys and filesystem usage.
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+    restart: unless-stopped
+    networks:
+      - noc
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Exposes this machine's CPU/RAM/disk to NOC over HTTP. Only needed on
+  # *remote* Docker hosts — the machine running NOC uses the /host mounts above.
+  # Copy this service to each remote host and point noc.yml at it:
+  #   metrics: { provider: node-exporter, url: http://192.168.1.20:9100/metrics }
+  #
+  # node-exporter:
+  #   image: quay.io/prometheus/node-exporter:latest
+  #   container_name: node-exporter
+  #   command:
+  #     - '--path.rootfs=/host'
+  #     - '--collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|var/lib/docker)($$|/)'
+  #   pid: host
+  #   ports:
+  #     - "9100:9100"
+  #   volumes:
+  #     - /:/host:ro,rslave
+  #   restart: unless-stopped
+
+volumes:
+  noc-data:
+
+networks:
+  noc:
+    driver: bridge
+
+# ---------------------------------------------------------------------------
+# Direct socket access instead of the proxy
+# ---------------------------------------------------------------------------
+# If you would rather skip the proxy, delete the socket-proxy service, remove
+# `depends_on`, add to the noc service:
+#
+#   volumes:
+#     - /var/run/docker.sock:/var/run/docker.sock:ro
+#   group_add:
+#     - "${DOCKER_GID}"        # `stat -c '%g' /var/run/docker.sock`
+#
+# and change the host entry in config/noc.yml to:
+#
+#   - id: local
+#     type: socket
+#     socketPath: /var/run/docker.sock
+#
+# Understand the trade-off first: a read-only socket mount still permits
+# container creation, so it is equivalent to root on the host.

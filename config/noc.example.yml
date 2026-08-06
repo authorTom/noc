@@ -1,0 +1,257 @@
+# NOC configuration — copy to config/noc.yml and edit.
+#
+# THIS FILE SEEDS THE DATABASE ON FIRST RUN ONLY.
+#
+# After NOC has started once, its database is the source of truth and this
+# file is no longer read. Manage hosts, checks, notification channels and
+# alert rules from the dashboard's Settings page, where changes apply
+# immediately without a restart.
+#
+#   Settings -> Export           writes a fresh noc.yml from the live config
+#   Settings -> Reload from file re-seeds from this file, discarding UI edits
+#
+# The exceptions are the listen port and the login credentials: those always
+# come from the environment, because the port is bound at startup and the
+# credentials gate access to the Settings page itself.
+#
+# Every value here is optional; the defaults shown are what NOC uses if you
+# omit a key. `${VAR}` is expanded from the environment, so secrets stay in
+# .env rather than in this file.
+
+server:
+  port: 8080
+  host: 0.0.0.0
+  # Public URL of this dashboard. Notifications link back to it.
+  baseUrl: '${NOC_BASE_URL:-}'
+  # Trust X-Forwarded-* headers. Only enable behind a reverse proxy you control.
+  trustProxy: false
+  # debug | info | warn | error
+  logLevel: '${NOC_LOG_LEVEL:-info}'
+  # true hides the start/stop/restart buttons and rejects those API calls.
+  readOnly: false
+
+auth:
+  username: '${NOC_USERNAME:-admin}'
+  # Generate with: docker compose exec noc node server/dist/index.js hash-password 'pw'
+  passwordHash: '${NOC_PASSWORD_HASH:-}'
+  jwtSecret: '${NOC_JWT_SECRET:-}'
+  sessionTtlHours: 168
+  # Set false ONLY if something in front (Authelia, Authentik, Tailscale)
+  # already authenticates every request.
+  enabled: true
+
+collection:
+  containerIntervalSec: 15
+  hostIntervalSec: 15
+  # Full-resolution samples are kept this long, then folded into 5-minute
+  # rollups. Rollups are what the 7d and 30d charts read.
+  retentionRawHours: 24
+  retentionRollupDays: 30
+  retentionEventDays: 90
+
+# ---------------------------------------------------------------------------
+# Docker hosts
+# ---------------------------------------------------------------------------
+# `metrics` controls where host CPU/RAM/disk comes from — the Docker API cannot
+# provide it:
+#   procfs         the machine running NOC, via the /host mounts in compose
+#   node-exporter  any machine running a node_exporter container
+#   none           Docker containers only, no host metrics
+dockerHosts:
+  - id: local
+    name: Home Server
+    # Talks to the socket-proxy service from docker-compose.yml.
+    type: tcp
+    host: socket-proxy
+    port: 2375
+    metrics:
+      provider: procfs
+      procPath: /host/proc
+      sysPath: /host/sys
+      rootPath: /host/root
+      # Leave empty to auto-detect real filesystems, or list mountpoints:
+      # filesystems: ['/', '/mnt/media', '/mnt/backup']
+
+  # --- A second machine over plain TCP (trusted LAN only) ------------------
+  # Requires the remote daemon to listen on 2375, which is UNAUTHENTICATED.
+  # Prefer running a socket-proxy on that machine and pointing at it instead.
+  # - id: nas
+  #   name: NAS
+  #   type: tcp
+  #   host: 192.168.1.20
+  #   port: 2375
+  #   metrics:
+  #     provider: node-exporter
+  #     url: http://192.168.1.20:9100/metrics
+
+  # --- A second machine over mutual TLS (the correct way across networks) ---
+  # See https://docs.docker.com/engine/security/protect-access/ for generating
+  # the certificates, then mount them into the NOC container.
+  # - id: nuc
+  #   name: Intel NUC
+  #   type: tcp
+  #   host: 192.168.1.30
+  #   port: 2376
+  #   tls:
+  #     ca: /certs/nuc/ca.pem
+  #     cert: /certs/nuc/cert.pem
+  #     key: /certs/nuc/key.pem
+  #     rejectUnauthorized: true
+  #   metrics:
+  #     provider: node-exporter
+  #     url: http://192.168.1.30:9100/metrics
+
+# ---------------------------------------------------------------------------
+# Uptime checks
+# ---------------------------------------------------------------------------
+checks:
+  - id: router
+    name: Router
+    type: tcp
+    group: Network
+    host: 192.168.1.1
+    port: 80
+    intervalSec: 60
+
+  # - id: jellyfin
+  #   name: Jellyfin
+  #   type: http
+  #   group: Media
+  #   url: http://192.168.1.10:8096/health
+  #   intervalSec: 60
+  #   timeoutMs: 8000
+  #   expectStatus: [200]
+  #   # Fail unless this text appears in the body:
+  #   # expectBody: 'Healthy'
+  #   # Consecutive failures before the check counts as down:
+  #   failureThreshold: 2
+  #   # Mark the check "slow" above this response time. 0 disables.
+  #   latencyWarnMs: 2000
+  #   # Set false for self-signed certificates.
+  #   verifyTls: true
+  #   # headers:
+  #   #   Authorization: 'Bearer ${JELLYFIN_TOKEN}'
+
+  # - id: pihole-dns
+  #   name: Pi-hole DNS
+  #   type: tcp
+  #   group: Network
+  #   host: 192.168.1.2
+  #   port: 53
+  #   intervalSec: 30
+
+# ---------------------------------------------------------------------------
+# Notifications
+# ---------------------------------------------------------------------------
+notifications:
+  enabled: true
+
+  channels:
+    - id: discord
+      type: discord
+      enabled: true
+      webhookUrl: '${DISCORD_WEBHOOK_URL:-}'
+      # Only send alerts at or above this severity: info | warning | critical
+      minSeverity: warning
+      # Pings only on critical alerts, and only if set.
+      # mention: '<@&123456789012345678>'
+
+    - id: telegram
+      type: telegram
+      enabled: true
+      botToken: '${TELEGRAM_BOT_TOKEN:-}'
+      chatId: '${TELEGRAM_CHAT_ID:-}'
+      # Phone push is more intrusive, so default it to critical only.
+      minSeverity: critical
+
+  # Re-send a still-firing alert this often. 0 disables reminders.
+  # Acknowledging an alert in the UI also stops them.
+  reNotifyMinutes: 60
+  notifyOnResolve: true
+
+  quietHours:
+    enabled: false
+    start: '23:00'
+    end: '07:00'
+    # Severities that still break through quiet hours.
+    allowSeverity: critical
+
+# ---------------------------------------------------------------------------
+# Alert rules
+# ---------------------------------------------------------------------------
+# Omit this whole section to use the defaults below as-is. `forSec` is how long
+# a condition must hold before the alert fires, which is what stops brief
+# spikes from paging you. `hosts`, `containers` and `checks` filter which
+# entities a rule applies to; `*` is a wildcard.
+alerts:
+  rules:
+    # Container exited with a non-zero code, is dead, or stopped despite a
+    # restart policy of always/unless-stopped.
+    - id: container-stopped
+      type: container_state
+      severity: critical
+      forSec: 60
+
+    - id: container-unhealthy
+      type: container_health
+      severity: critical
+      forSec: 60
+
+    # Restarts counted over a rolling 10-minute window.
+    - id: container-restart-loop
+      type: container_restarts
+      severity: critical
+      threshold: 3
+      forSec: 0
+
+    # Percentage of the WHOLE host's CPU, not of a single core — so 90 means
+    # one container is eating the entire machine.
+    - id: container-cpu-high
+      type: container_cpu
+      severity: warning
+      threshold: 90
+      forSec: 600
+      # Transcoding and compilation are meant to peg the CPU:
+      exclude: ['*transcode*', 'jellyfin', 'plex', 'tdarr*']
+
+    # Percentage of the container's memory limit. Skipped when no limit is set.
+    - id: container-mem-high
+      type: container_mem
+      severity: warning
+      threshold: 90
+      forSec: 600
+
+    - id: host-unreachable
+      type: host_unreachable
+      severity: critical
+      forSec: 90
+
+    - id: host-cpu-high
+      type: host_cpu
+      severity: warning
+      threshold: 90
+      forSec: 600
+
+    - id: host-mem-high
+      type: host_mem
+      severity: warning
+      threshold: 92
+      forSec: 600
+
+    # Fires per filesystem, so a full /mnt cannot mask a full /.
+    - id: host-disk-high
+      type: host_disk
+      severity: warning
+      threshold: 85
+      forSec: 300
+
+    - id: check-down
+      type: check_down
+      severity: critical
+      forSec: 0
+
+    - id: check-slow
+      type: check_latency
+      severity: warning
+      threshold: 2000
+      forSec: 300

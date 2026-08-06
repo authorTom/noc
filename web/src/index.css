@@ -1,0 +1,177 @@
+@import 'tailwindcss';
+
+/* Theme is driven by a class on <html> so the toggle can override the OS. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* Status palette — reserved, never themed, never reused as a series colour.
+     Always paired with an icon and a text label so colour is never the sole
+     carrier of meaning (warning/serious sit below 3:1 on a light surface by
+     design; the icon + label pairing is the mitigation). */
+  --color-ok: #0ca30c;
+  --color-warn: #fab219;
+  --color-serious: #ec835a;
+  --color-crit: #d03b3b;
+  --color-idle: #94a3b8;
+
+  --color-accent: #2a78d6;
+
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', 'Fira Code', Menlo, monospace;
+
+  --radius-card: 0.75rem;
+}
+
+:root {
+  --bg: #f1f5f9;
+  --fg: #0f172a;
+  --fg-muted: #64748b;
+  --fg-subtle: #94a3b8;
+  --card: #ffffff;
+  --card-hover: #f8fafc;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
+  --grid: #e8edf3;
+
+  /* Categorical series slots, in fixed assignment order — never cycled.
+     Validated for the light card surface (#ffffff): worst adjacent CVD
+     ΔE 9.1, normal-vision ΔE 22.9. Aqua and yellow fall below 3:1 here, so
+     every chart carries a legend and a printed latest value (the relief rule). */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --series-3: #1baf7a;
+  --series-4: #eda100;
+}
+
+.dark {
+  --bg: #0b1120;
+  --fg: #e2e8f0;
+  --fg-muted: #94a3b8;
+  --fg-subtle: #64748b;
+  --card: #131c31;
+  --card-hover: #1a2540;
+  --border: #1e293b;
+  --border-strong: #334155;
+  --grid: #1c2942;
+
+  /* The same four hues re-stepped for the dark card surface (#131c31), not an
+     automatic flip. Validated: worst adjacent CVD ΔE 8.4, all four ≥ 3:1. */
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --series-3: #199e70;
+  --series-4: #c98500;
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+
+  html {
+    background: var(--bg);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overscroll-behavior-y: none;
+  }
+
+  /* A single visible focus treatment across the whole app. */
+  :focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 5px;
+    border: 2px solid var(--bg);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-idle);
+  }
+}
+
+@layer components {
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-card);
+  }
+
+  .muted {
+    color: var(--fg-muted);
+  }
+
+  .subtle {
+    color: var(--fg-subtle);
+  }
+
+  /* Slow pulse for "this is live" indicators — deliberately calm, not alarming. */
+  .pulse-dot {
+    animation: pulse-dot 2.4s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  }
+
+  @keyframes pulse-dot {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.35;
+    }
+  }
+
+  /* Critical alerts get a slow breathing glow so they read as urgent at a glance. */
+  .glow-crit {
+    animation: glow-crit 2s ease-in-out infinite;
+  }
+
+  @keyframes glow-crit {
+    0%,
+    100% {
+      box-shadow: 0 0 0 0 rgb(239 68 68 / 0.35);
+    }
+    50% {
+      box-shadow: 0 0 0 6px rgb(239 68 68 / 0);
+    }
+  }
+
+  .skeleton {
+    background: linear-gradient(90deg, var(--border) 25%, var(--border-strong) 50%, var(--border) 75%);
+    background-size: 200% 100%;
+    animation: skeleton 1.4s ease-in-out infinite;
+  }
+
+  @keyframes skeleton {
+    0% {
+      background-position: 200% 0;
+    }
+    100% {
+      background-position: -200% 0;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
