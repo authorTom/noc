@@ -34,7 +34,7 @@ cp config/noc.example.yml config/noc.yml
 Generate a password hash and paste it into `.env` as `NOC_PASSWORD_HASH`:
 
 ```bash
-docker run --rm ghcr.io/authorTom/noc:latest \
+docker run --rm ghcr.io/authortom/noc:latest \
   node server/dist/index.js hash-password 'your-password'
 ```
 
