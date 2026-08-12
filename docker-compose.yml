@@ -69,7 +69,10 @@ services:
       - no-new-privileges:true
 
   noc:
-    image: ghcr.io/authorTom/noc:latest
+    # Lowercase on purpose: GitHub usernames may contain capitals but Docker
+    # rejects any uppercase in a repository name, so GHCR publishes under the
+    # lowercased owner. Do not "correct" this to match the GitHub username.
+    image: ghcr.io/authortom/noc:latest
     # Building locally instead of pulling:
     # build:
     #   context: .

@@ -56,6 +56,9 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
+          # metadata-action lowercases this for us; Docker rejects uppercase in
+          # a repository name, so the published image is ghcr.io/<owner>/noc
+          # in lowercase even when the GitHub username is not.
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=ref,event=branch
